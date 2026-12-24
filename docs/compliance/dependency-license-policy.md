@@ -103,3 +103,12 @@ The runtime image additionally requires at least `busybox`, `busybox-binsh` and
 `ssl_client` 1.37.0-r35 and `sqlite-libs` 3.54.1-r1 from Alpine 3.24. The base image
 already contained these packages, so their existing notice and source obligations are
 unchanged. CI collects the current image inventory; this update grants no legal approval.
+
+The runtime pin moves from pypdf 6.21.4 to **pypdf 7.4.2** to address CVE-2026-150312
+(GHSA-vxwm-8m4v-3m2w), where a crafted PDF could use large amounts of memory before an
+oversized character map was rejected. It is fixed from 7.2.0 onward; 7.4.2 adds further
+limits on malformed input. Package identity: `pkg:pypi/pypdf@7.4.2`;
+[official upstream](https://github.com/py-pdf/pypdf/tree/7.4.2),
+[license text](https://github.com/py-pdf/pypdf/blob/7.4.2/LICENSE). The upstream declaration
+remains BSD-3-Clause, and there are no new required dependencies or local modifications.
+Pending dependency-reviewer reconciliation remains as recorded above.
