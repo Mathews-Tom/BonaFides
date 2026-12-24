@@ -175,7 +175,9 @@ jobs:
         run: |
           mkdir -p artifacts
           uv run --frozen python -m tools.compliance source
-          uv run --frozen pip-audit --local --format json --output artifacts/python-vulnerabilities.json
+          # Temporary: CVE-2026-137940 (pillow <=13.0.0) has no fixed release, and nothing here can
+          # reach it. Remove from both audit workflows with the pillow 13.1.0 update.
+          uv run --frozen pip-audit --local --ignore-vuln CVE-2026-137940 --format json --output artifacts/python-vulnerabilities.json
           uv run --frozen pip-licenses --format=json --with-urls --with-authors --output-file artifacts/python-licenses.json
       - name: Exact dependency metadata and SBOM (does not forge rights approval)
         run: |

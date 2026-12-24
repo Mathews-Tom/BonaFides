@@ -30,7 +30,9 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p artifacts
-          uv run --frozen pip-audit --local --format markdown --output artifacts/python-audit.md
+          # Temporary: CVE-2026-137940 (pillow <=13.0.0) has no fixed release, and nothing here can
+          # reach it. Remove from both audit workflows with the pillow 13.1.0 update.
+          uv run --frozen pip-audit --local --ignore-vuln CVE-2026-137940 --format markdown --output artifacts/python-audit.md
       - name: Web dependencies with pnpm audit at high and above
         id: web
         continue-on-error: true
