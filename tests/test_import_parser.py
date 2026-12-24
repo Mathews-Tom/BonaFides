@@ -19,6 +19,7 @@ from uuid import uuid4
 
 import pytest
 from pypdf import PdfReader, PdfWriter
+from pypdf.actions import JavaScript
 from pypdf.errors import LimitReachedError, PdfReadError
 from pypdf.generic import (
     ArrayObject,
@@ -169,7 +170,7 @@ def _pdf(
     if encrypted:
         writer.encrypt("fictional-local-password")
     if javascript:
-        writer.add_js("throw new Error('embedded instructions are inert');")
+        writer.add_open_action(JavaScript("throw new Error('embedded instructions are inert');"))
     output = io.BytesIO()
     writer.write(output)
     writer.close()
