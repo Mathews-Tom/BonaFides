@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { Api, errorText, literalClaimPayload, type ClaimKind, type ClaimPayload, type ClaimPeriodSeparator, type ClaimPeriodStyle, type ClaimRateWording, type ClaimRecord, type ClaimRendering, type ClaimVocabulary, type StructuredClaim, type EvidenceLink, type EvidencePrivacyClass, type EvidenceProvenance, evidenceOrigins, type EvidenceRecord, type EvidenceRevision, type EvidenceSourceType, evidencePrivacyClasses, evidenceSourceTypes, type PinnedClaim, type Profile, type ProfileRevision, type ProfileRevisionSummary, type RevisionPage } from './api';
 import { ClaimUsedIn } from './ClaimUsage';
+import { dateBounds } from './dates';
 import { EvidenceCapture } from './EvidenceCapture';
 import './ProfileEntries.css';
 
@@ -49,17 +51,53 @@ function draftOf(claim: StructuredClaim): StructuredDraft {
     start: claim.period?.start ?? '', end: claim.period?.end ?? '', style: claim.period?.style ?? '', separator: claim.period?.separator ?? '' };
 }
 
+type DateErrors = Partial<Record<'period_start' | 'period_end' | 'start_date' | 'end_date', string | undefined>>;
+const datePartner = { period_start: 'period_end', period_end: 'period_start', start_date: 'end_date', end_date: 'start_date' } as const;
+const periodFormats = 'YYYY or YYYY-MM';
+const dateFormats = 'YYYY, YYYY-MM or YYYY-MM-DD';
+
+function rangeErrors(start: string, end: string, formats: string): { start?: string; end?: string } {
+  const bounds = (value: string) => formats === periodFormats && value.length > 7 ? null : dateBounds(value);
+  const invalid = `Use a real calendar date in ${formats} format, for example 2021-03.`;
+  const from = bounds(start); const to = bounds(end);
+  const errors: { start?: string; end?: string } = {};
+  if (start && !from) errors.start = invalid;
+  if (end && !to) errors.end = invalid;
+  else if (from && to && from[0] > to[1]) errors.end = 'The end cannot be before the start.';
+  return errors;
+}
+
+function dateErrorsOf(claim: ClaimDraft): DateErrors {
+  const period = claim.structured ? rangeErrors(claim.structured.start, claim.structured.end, periodFormats) : {};
+  const dates = rangeErrors(claim.payload.start_date ?? '', claim.payload.end_date ?? '', dateFormats);
+  return {
+    ...(period.start && { period_start: period.start }), ...(period.end && { period_end: period.end }),
+    ...(dates.start && { start_date: dates.start }), ...(dates.end && { end_date: dates.end }),
+  };
+}
+
+function DateField({ id, label, formats, value, required, error, onChange }: {
+  id: string; label: string; formats: string; value: string; required?: boolean; error: string | undefined; onChange: (value: string) => void;
+}) {
+  return <><label>{label}<input id={id} placeholder={formats} required={required} value={value} aria-invalid={!!error} aria-describedby={error && `${id}-error`} onChange={event => onChange(event.target.value)} /></label>
+    {error && <p className="error" id={`${id}-error`}>{error}</p>}</>;
+}
+
+/** The server refuses surrounding spaces. String.trim() would also drop characters it keeps, such as U+FEFF. */
+function withoutOuterSpaces(value: string): string { return value.replace(/^ +| +$/g, ''); }
+
 /** Omitted optional parts stay absent; nothing is inferred to fill them. */
 function claimOf(draft: StructuredDraft): StructuredClaim {
-  const claim: StructuredClaim = { schema_version: 1, verb: draft.verb, subject: draft.subject };
-  if (draft.scope) claim.scope = draft.scope;
+  const claim: StructuredClaim = { schema_version: 1, verb: draft.verb, subject: withoutOuterSpaces(draft.subject) };
+  const scope = withoutOuterSpaces(draft.scope); const measure = withoutOuterSpaces(draft.measure);
+  if (scope) claim.scope = scope;
   if (draft.value) {
     claim.metric = { value: draft.value, unit: draft.unit };
     if (draft.magnitude) claim.metric.magnitude = draft.magnitude;
     if (draft.change) claim.metric.change = draft.change;
     if (draft.per) claim.metric.per = draft.per;
     if (draft.rate_wording) claim.metric.rate_wording = draft.rate_wording;
-    if (draft.measure) claim.metric.measure = draft.measure;
+    if (measure) claim.metric.measure = measure;
   }
   if (draft.start && draft.end) {
     claim.period = { start: draft.start, end: draft.end };
@@ -157,6 +195,7 @@ export function ProfileEntries({ api, profile, disabled, onProfile, onDirtyChang
   const [captureBusy, setCaptureBusy] = useState(false);
   const [captureDirty, setCaptureDirty] = useState(false);
   const [error, setError] = useState('');
+  const [dateErrors, setDateErrors] = useState<DateErrors>({});
   const [notice, setNotice] = useState('');
   const [comparison, setComparison] = useState<Profile | null>(null);
   const [history, setHistory] = useState<ProfileRevisionSummary[] | null>(null);
@@ -192,7 +231,9 @@ export function ProfileEntries({ api, profile, disabled, onProfile, onDirtyChang
   }, [api, structuredOpen, vocabulary, vocabularyAttempt]);
   const structuredDraft = claim?.structured;
   const wordingError = structuredDraft ? wordingErrorOf(structuredDraft) : '';
-  const renderable = structuredDraft?.subject.trim() && !wordingError ? JSON.stringify(claimOf(structuredDraft)) : '';
+  // A half-typed or reversed period pauses the preview; saving reports it beside its field.
+  const periodPending = !!structuredDraft?.start && !!structuredDraft.end && Object.keys(rangeErrors(structuredDraft.start, structuredDraft.end, periodFormats)).length > 0;
+  const renderable = structuredDraft?.subject.trim() && !wordingError && !periodPending ? JSON.stringify(claimOf(structuredDraft)) : '';
   useEffect(() => {
     setRendering(null);
     setRenderingError('');
@@ -244,7 +285,7 @@ export function ProfileEntries({ api, profile, disabled, onProfile, onDirtyChang
   function editClaim(value: ClaimRecord) {
     const saved = value.revision.payload;
     const structured = 'claim' in saved ? draftOf(saved.claim) : structuredKinds.has(value.kind) ? { ...emptyStructured } : null;
-    setError(''); setNotice(''); setClaim({ id: value.id, kind: value.kind, payload: literalClaimPayload(value), structured, legacyText: value.needs_attention && structuredKinds.has(value.kind) && !('claim' in saved) ? value.rendering : '',
+    setError(''); setDateErrors({}); setNotice(''); setClaim({ id: value.id, kind: value.kind, payload: literalClaimPayload(value), structured, legacyText: value.needs_attention && structuredKinds.has(value.kind) && !('claim' in saved) ? value.rendering : '',
       evidence_links: value.revision.evidence_links.map(({ evidence_revision_id, support_kind, excerpt }) => ({ evidence_revision_id, support_kind, excerpt })),
       pinnedEvidence: value.revision.evidence_links.map(link => link.evidence) });
   }
@@ -252,21 +293,39 @@ export function ProfileEntries({ api, profile, disabled, onProfile, onDirtyChang
     setError(''); setNotice(''); const { source_type, privacy_class, employer_owned } = value.revision.provenance;
     setEvidence({ id: value.id, text: value.revision.payload.text, source: value.revision.payload.source, attestation: value.revision.payload.source === 'Owner attestation', source_type, privacy_class, employer_owned });
   }
+  function changeDate(edited: keyof DateErrors, next: ClaimDraft) {
+    // The edited date is judged again on save; its partner keeps a message only while that still applies.
+    const partner = datePartner[edited];
+    setDateErrors(current => ({ ...current, [edited]: undefined, [partner]: current[partner] && dateErrorsOf(next)[partner] }));
+  }
   function payloadField(field: keyof ClaimPayload, value: string) {
     if (!claim) return;
     const payload = { ...claim.payload };
     if (field !== 'text' && !value) delete payload[field];
     else Object.assign(payload, { [field]: value });
-    setClaim({ ...claim, payload });
+    const next = { ...claim, payload };
+    if (field === 'start_date' || field === 'end_date') changeDate(field, next);
+    setClaim(next);
   }
   function structuredField<K extends keyof StructuredDraft>(field: K, value: StructuredDraft[K]) {
-    if (claim?.structured) setClaim({ ...claim, structured: { ...claim.structured, [field]: value } });
+    if (!claim?.structured) return;
+    const next = { ...claim, structured: { ...claim.structured, [field]: value } };
+    if (field === 'start') changeDate('period_start', next);
+    if (field === 'end') changeDate('period_end', next);
+    setClaim(next);
   }
   function changeLink(index: number, update: Partial<EvidenceLink>) {
     if (claim) setClaim({ ...claim, evidence_links: claim.evidence_links.map((link, position) => position === index ? { ...link, ...update } : link) });
   }
   function submitClaim(event: FormEvent) {
     event.preventDefault(); if (!claim || (claim.structured && (!vocabulary || wordingErrorOf(claim.structured)))) return;
+    const invalidDates = dateErrorsOf(claim); const [firstInvalid] = Object.keys(invalidDates);
+    if (firstInvalid) {
+      // The message must be attached before focus arrives so screen readers read it with the field.
+      flushSync(() => { setError(''); setNotice(''); setDateErrors(invalidDates); });
+      document.getElementById(`${firstInvalid}${idSuffix}`)?.focus();
+      return;
+    }
     void mutate(claim.id ? `/claims/${encodeURIComponent(claim.id)}` : '/claims', claim.id ? 'PUT' : 'POST', {
       kind: claim.kind, payload: claim.structured ? { ...contextOf(claim.payload), claim: claimOf(claim.structured) } : claim.payload, evidence_links: claim.evidence_links,
     });
@@ -353,7 +412,7 @@ export function ProfileEntries({ api, profile, disabled, onProfile, onDirtyChang
             <ClaimUsedIn key={item.revision.id} api={api} claimId={item.id} label={`${kind.label.toLowerCase()} entry ${index + 1}`} />
             <InterviewPreparation key={`${profile.version}:${profile.current_revision.id}:${item.revision.id}`} claim={item} profile={profile} label={`${kind.label.toLowerCase()} entry ${index + 1}`} disabled={locked || dirty} />
           </li>)}</ol>}
-          <button className="secondary" disabled={locked || dirty || (kind.value === 'writing_fact' ? entries.length >= 50 : profile.evidence.length === 0)} onClick={() => { setError(''); setClaim({ kind: kind.value, payload: kind.value === 'writing_fact' ? { text: '', application_id: applicationId ?? null } : { text: '' }, structured: structuredKinds.has(kind.value) ? { ...emptyStructured } : null, legacyText: '', evidence_links: [], pinnedEvidence: [] }); }}>Add {kind.label.toLowerCase()} entry</button>
+          <button className="secondary" disabled={locked || dirty || (kind.value === 'writing_fact' ? entries.length >= 50 : profile.evidence.length === 0)} onClick={() => { setError(''); setDateErrors({}); setClaim({ kind: kind.value, payload: kind.value === 'writing_fact' ? { text: '', application_id: applicationId ?? null } : { text: '' }, structured: structuredKinds.has(kind.value) ? { ...emptyStructured } : null, legacyText: '', evidence_links: [], pinnedEvidence: [] }); }}>Add {kind.label.toLowerCase()} entry</button>
         </section>;
       })}
       {profile.evidence.length === 0 && section !== 'sources' && section !== 'history' && <p className="hint">Choose Sources and add a source or explicit owner attestation before saving nonblank entries.</p>}
@@ -368,7 +427,7 @@ export function ProfileEntries({ api, profile, disabled, onProfile, onDirtyChang
           <p className="hint">Verbs run from strongest to weakest ownership. Choose the one your evidence supports.</p>
           <label>Subject<input ref={subjectInput} required maxLength={300} value={claim.structured.subject} onChange={event => structuredField('subject', event.target.value)} /></label>
           <label>Scope (optional)<input maxLength={200} value={claim.structured.scope} onChange={event => structuredField('scope', event.target.value)} /></label>
-          <label>Metric value (optional)<input inputMode="decimal" pattern="[0-9]{1,12}([.][0-9]{1,4})?" maxLength={17} value={claim.structured.value} onChange={event => structuredField('value', event.target.value)} /></label>
+          <label>Metric value (optional)<input inputMode="decimal" pattern="[0-9]{1,12}([.][0-9]{1,4})?" title="Enter only the number, for example 40 or 2.5. Choose the unit separately." maxLength={17} value={claim.structured.value} onChange={event => structuredField('value', event.target.value)} /></label>
           {vocabulary && claim.structured.value && <>
             <label>Metric unit<select value={claim.structured.unit} onChange={event => structuredField('unit', event.target.value)}>{vocabulary.units.map(unit => <option key={unit} value={unit}>{unit}</option>)}</select></label>
             <label>Metric magnitude<select value={claim.structured.magnitude} onChange={event => structuredField('magnitude', event.target.value)}><option value="">None</option>{vocabulary.magnitudes.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
@@ -377,8 +436,8 @@ export function ProfileEntries({ api, profile, disabled, onProfile, onDirtyChang
             <label>Rate wording<select value={claim.structured.rate_wording} onChange={event => structuredField('rate_wording', event.target.value as StructuredDraft['rate_wording'])}><option value="">Per (default)</option>{vocabulary.rate_wordings.map(value => <option key={value} value={value} disabled={!claim.structured?.per || (value === 'annual' && claim.structured.per !== 'year')}>{rateWordingLabels[value]}</option>)}</select></label>
             <label>Metric measure (optional)<input maxLength={200} value={claim.structured.measure} onChange={event => structuredField('measure', event.target.value)} /></label>
           </>}
-          <label>Period start (optional)<input maxLength={7} placeholder="YYYY or YYYY-MM" required={claim.structured.end !== ''} value={claim.structured.start} onChange={event => structuredField('start', event.target.value)} /></label>
-          <label>Period end (optional)<input maxLength={7} placeholder="YYYY or YYYY-MM" required={claim.structured.start !== ''} value={claim.structured.end} onChange={event => structuredField('end', event.target.value)} /></label>
+          <DateField id={`period_start${idSuffix}`} label="Period start (optional)" formats={periodFormats} required={claim.structured.end !== ''} value={claim.structured.start} error={dateErrors.period_start} onChange={value => structuredField('start', value)} />
+          <DateField id={`period_end${idSuffix}`} label="Period end (optional)" formats={periodFormats} required={claim.structured.start !== ''} value={claim.structured.end} error={dateErrors.period_end} onChange={value => structuredField('end', value)} />
           <p className="hint">A period needs both a start and an end.</p>
           {vocabulary && (claim.structured.start || claim.structured.end) && <>
             <label>Period wording<select value={claim.structured.style} onChange={event => structuredField('style', event.target.value as StructuredDraft['style'])}><option value="">Parenthetical (default)</option>{vocabulary.period_styles.map(value => <option key={value} value={value} disabled={value === 'in_year' && (!structuredDraft || !isSingleYear(structuredDraft))}>{periodStyleLabels[value]}</option>)}</select></label>
@@ -387,7 +446,7 @@ export function ProfileEntries({ api, profile, disabled, onProfile, onDirtyChang
           </>}
           {wordingError && <p className="error" role="alert">{wordingError}</p>}
           <p className="hint">The source excerpt must contain the complete rendered sentence as written.</p>
-          <h4>Rendering (English)</h4><output aria-live="polite" aria-label="Claim rendering">{rendering ?? (renderingError ? 'Preview unavailable.' : 'Complete the structured fields to preview the rendering.')}</output>
+          <h4>Rendering (English)</h4><output aria-live="polite" aria-label="Claim rendering">{rendering ?? (renderingError ? 'Preview unavailable.' : periodPending ? `To preview the rendering, enter both period dates as ${periodFormats}, with the end no earlier than the start.` : 'Complete the structured fields to preview the rendering.')}</output>
           {renderingError && <p className="error" role="alert">Could not preview the claim: {renderingError}</p>}
         </fieldset> : <label>{claim.kind === 'publication' ? 'Plain citation' : 'Entry statement'}<textarea ref={claimInput} required={claim.kind !== 'writing_fact'} maxLength={claim.kind === 'writing_fact' ? 1000 : claim.kind === 'publication' ? 3000 : 4000} value={claim.payload.text} onChange={event => payloadField('text', event.target.value)} /></label>}
         {claim.kind === 'publication' && <>
@@ -399,8 +458,8 @@ export function ProfileEntries({ api, profile, disabled, onProfile, onDirtyChang
         {claim.kind !== 'writing_fact' && claim.kind !== 'publication' && <><label>Organization<input maxLength={200} value={claim.payload.organization ?? ''} onChange={event => payloadField('organization', event.target.value)} /></label>
         <label>Role or qualification<input maxLength={200} value={claim.payload.role ?? ''} onChange={event => payloadField('role', event.target.value)} /></label>
         <p className="hint">Dates accept YYYY, YYYY-MM or YYYY-MM-DD. Omit unknown dates; precision is never invented. Impossible or definitely reversed intervals are rejected.</p>
-        <label>Start date<input maxLength={10} placeholder="YYYY, YYYY-MM or YYYY-MM-DD" value={claim.payload.start_date ?? ''} onChange={event => payloadField('start_date', event.target.value)} /></label>
-        <label>End date<input maxLength={10} placeholder="YYYY, YYYY-MM or YYYY-MM-DD" value={claim.payload.end_date ?? ''} onChange={event => payloadField('end_date', event.target.value)} /></label>
+        <DateField id={`start_date${idSuffix}`} label="Start date" formats={dateFormats} value={claim.payload.start_date ?? ''} error={dateErrors.start_date} onChange={value => payloadField('start_date', value)} />
+        <DateField id={`end_date${idSuffix}`} label="End date" formats={dateFormats} value={claim.payload.end_date ?? ''} error={dateErrors.end_date} onChange={value => payloadField('end_date', value)} />
         <label>Proficiency or level<input maxLength={120} value={claim.payload.proficiency ?? ''} onChange={event => payloadField('proficiency', event.target.value)} /></label>
         <p className="hint">Include the scale in your owner assertion, for example “CEFR B2” or “intermediate on my own beginner/intermediate/advanced scale”. A language name alone is not proof of a required level.</p>
         {claim.kind === 'project' && <label>Project reference URL (optional)<input type="url" maxLength={2048} value={claim.payload.project_url ?? ''} onChange={event => payloadField('project_url', event.target.value)} /><span className="hint">HTTP or HTTPS syntax only. The target is not fetched, crawled or independently verified.</span></label>}

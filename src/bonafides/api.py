@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from threading import BoundedSemaphore
+from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -139,6 +140,23 @@ _VALIDATION_FIELDS = frozenset(
         "scope",
         "application_id",
         "application_version",
+        "claim",
+        "schema_version",
+        "verb",
+        "subject",
+        "metric",
+        "value",
+        "unit",
+        "magnitude",
+        "change",
+        "per",
+        "rate_wording",
+        "measure",
+        "style",
+        "separator",
+        "project_url",
+        "citation_markup",
+        "citation_url",
     }
 )
 _VALIDATION_MESSAGES = {
@@ -152,7 +170,39 @@ _VALIDATION_MESSAGES = {
     "literal_error": "Choose a supported value.",
     "extra_forbidden": "An unrecognized field was supplied.",
     "json_invalid": "The request is not valid JSON.",
+    # Owner-entry rules raised as ValueError(code); any other validator text stays withheld.
+    "invalid_interval": "The end cannot be before the start.",
+    "invalid_claim_phrase": "Use a single line without spaces at the start or end.",
+    "quantity_with_measure": "Leave out the measure when the metric change is quantity.",
+    "metric_direction_contradicts_verb": (
+        "The metric change contradicts the ownership verb. "
+        "Change one of them, or name what was measured."
+    ),
+    "invalid_project_url": "Use an HTTP or HTTPS address without spaces or credentials.",
+    "invalid_citation_url": "Use an HTTP or HTTPS address without credentials, or a DOI.",
+    "citation_text_mismatch": "Citation emphasis must match the plain citation exactly.",
 }
+
+
+def _validation_fields(errors: Sequence[Any]) -> list[dict[str, object]]:
+    """Never return input, context, validator messages, or unknown field names."""
+    fields: list[dict[str, object]] = []
+    for error in errors:
+        code = error["type"]
+        if code == "value_error":
+            code = str(error["ctx"]["error"])
+        message = _VALIDATION_MESSAGES.get(code)
+        fields.append(
+            {
+                "loc": [
+                    part if isinstance(part, int) or part in _VALIDATION_FIELDS else "field"
+                    for part in error["loc"]
+                ],
+                "code": "invalid_value" if message is None else code,
+                "message": message or "Check this field's value.",
+            }
+        )
+    return fields
 
 
 class ActivityBoundary:
@@ -419,21 +469,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation(request: Request, exc: RequestValidationError) -> JSONResponse:
-        # Never return input, context, validator messages, or unknown field names.
-        fields: list[dict[str, object]] = []
-        for error in exc.errors():
-            error_type = error["type"]
-            fields.append(
-                {
-                    "loc": [
-                        part if isinstance(part, int) or part in _VALIDATION_FIELDS else "field"
-                        for part in error["loc"]
-                    ],
-                    "code": error_type if error_type in _VALIDATION_MESSAGES else "invalid_value",
-                    "message": _VALIDATION_MESSAGES.get(error_type, "Check this field's value."),
-                }
-            )
-        return problem_response(request, Problem(422, "invalid_request"), fields=fields)
+        return problem_response(
+            request, Problem(422, "invalid_request"), fields=_validation_fields(exc.errors())
+        )
 
     @app.exception_handler(HTTPException)
     async def handle_http(request: Request, exc: HTTPException) -> JSONResponse:
