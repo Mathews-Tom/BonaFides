@@ -82,3 +82,33 @@ Dictionary cloning also affects PDF-producing test fixtures. No public parser
 API changes or application adaptations are needed. The previous 6.21.3 entry
 and committed exact-image inventory remain historical; CI collects current
 artifacts separately.
+
+## Tooling and image security update — 2026-12-24
+
+Advisories published since November flagged the packages below in the web, Python
+and image audits. None adds a dependency edge or a local upstream modification, and
+no declared license changed. Artifact hashes are in `web/pnpm-lock.yaml` and `uv.lock`.
+
+| Component | From | To | Declared license | Scope |
+| --- | --- | --- | --- | --- |
+| vite | 7.3.7 | 7.3.8 | MIT | Web build and test |
+| cross-spawn (through eslint) | 7.0.6 | 7.1.2 | MIT | Web lint |
+| ws (through jsdom) | 8.22.0 | 8.23.4 | MIT | Web test |
+| parse5 (through jsdom) | 8.0.1 | 8.1.1 | MIT | Web test |
+| entities (through parse5) | 8.1.0 | 9.0.0 | BSD-2-Clause | Web test |
+| semver (through typescript-eslint and @babel/core) | 7.8.5, 6.3.1 | 7.8.6, 6.3.2 | ISC | Web lint and build |
+| filelock (through pip-audit) | 4.2.4 | 4.7.0 | MIT | Python audit tooling |
+
+The runtime image additionally requires at least `busybox`, `busybox-binsh` and
+`ssl_client` 1.37.0-r35 and `sqlite-libs` 3.54.1-r1 from Alpine 3.24. The base image
+already contained these packages, so their existing notice and source obligations are
+unchanged. CI collects the current image inventory; this update grants no legal approval.
+
+The runtime pin moves from pypdf 6.21.4 to **pypdf 7.4.2** to address CVE-2026-150312
+(GHSA-vxwm-8m4v-3m2w), where a crafted PDF could use large amounts of memory before an
+oversized character map was rejected. It is fixed from 7.2.0 onward; 7.4.2 adds further
+limits on malformed input. Package identity: `pkg:pypi/pypdf@7.4.2`;
+[official upstream](https://github.com/py-pdf/pypdf/tree/7.4.2),
+[license text](https://github.com/py-pdf/pypdf/blob/7.4.2/LICENSE). The upstream declaration
+remains BSD-3-Clause, and there are no new required dependencies or local modifications.
+Pending dependency-reviewer reconciliation remains as recorded above.
