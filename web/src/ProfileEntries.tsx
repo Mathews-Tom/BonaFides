@@ -52,6 +52,7 @@ function draftOf(claim: StructuredClaim): StructuredDraft {
 }
 
 type DateErrors = Partial<Record<'period_start' | 'period_end' | 'start_date' | 'end_date', string | undefined>>;
+const datePartner = { period_start: 'period_end', period_end: 'period_start', start_date: 'end_date', end_date: 'start_date' } as const;
 const periodFormats = 'YYYY or YYYY-MM';
 const dateFormats = 'YYYY, YYYY-MM or YYYY-MM-DD';
 
@@ -82,10 +83,13 @@ function DateField({ id, label, formats, value, required, error, onChange }: {
     {error && <p className="error" id={`${id}-error`}>{error}</p>}</>;
 }
 
-/** Omitted optional parts stay absent; nothing is inferred to fill them. The server refuses surrounding spaces. */
+/** The server refuses surrounding spaces. String.trim() would also drop characters it keeps, such as U+FEFF. */
+function withoutOuterSpaces(value: string): string { return value.replace(/^ +| +$/g, ''); }
+
+/** Omitted optional parts stay absent; nothing is inferred to fill them. */
 function claimOf(draft: StructuredDraft): StructuredClaim {
-  const claim: StructuredClaim = { schema_version: 1, verb: draft.verb, subject: draft.subject.trim() };
-  const scope = draft.scope.trim(); const measure = draft.measure.trim();
+  const claim: StructuredClaim = { schema_version: 1, verb: draft.verb, subject: withoutOuterSpaces(draft.subject) };
+  const scope = withoutOuterSpaces(draft.scope); const measure = withoutOuterSpaces(draft.measure);
   if (scope) claim.scope = scope;
   if (draft.value) {
     claim.metric = { value: draft.value, unit: draft.unit };
@@ -289,17 +293,26 @@ export function ProfileEntries({ api, profile, disabled, onProfile, onDirtyChang
     setError(''); setNotice(''); const { source_type, privacy_class, employer_owned } = value.revision.provenance;
     setEvidence({ id: value.id, text: value.revision.payload.text, source: value.revision.payload.source, attestation: value.revision.payload.source === 'Owner attestation', source_type, privacy_class, employer_owned });
   }
+  function changeDate(edited: keyof DateErrors, next: ClaimDraft) {
+    // The edited date is judged again on save; its partner keeps a message only while that still applies.
+    const partner = datePartner[edited];
+    setDateErrors(current => ({ ...current, [edited]: undefined, [partner]: current[partner] && dateErrorsOf(next)[partner] }));
+  }
   function payloadField(field: keyof ClaimPayload, value: string) {
     if (!claim) return;
     const payload = { ...claim.payload };
     if (field !== 'text' && !value) delete payload[field];
     else Object.assign(payload, { [field]: value });
-    if (field === 'start_date' || field === 'end_date') setDateErrors(current => ({ ...current, start_date: undefined, end_date: undefined }));
-    setClaim({ ...claim, payload });
+    const next = { ...claim, payload };
+    if (field === 'start_date' || field === 'end_date') changeDate(field, next);
+    setClaim(next);
   }
   function structuredField<K extends keyof StructuredDraft>(field: K, value: StructuredDraft[K]) {
-    if (field === 'start' || field === 'end') setDateErrors(current => ({ ...current, period_start: undefined, period_end: undefined }));
-    if (claim?.structured) setClaim({ ...claim, structured: { ...claim.structured, [field]: value } });
+    if (!claim?.structured) return;
+    const next = { ...claim, structured: { ...claim.structured, [field]: value } };
+    if (field === 'start') changeDate('period_start', next);
+    if (field === 'end') changeDate('period_end', next);
+    setClaim(next);
   }
   function changeLink(index: number, update: Partial<EvidenceLink>) {
     if (claim) setClaim({ ...claim, evidence_links: claim.evidence_links.map((link, position) => position === index ? { ...link, ...update } : link) });
