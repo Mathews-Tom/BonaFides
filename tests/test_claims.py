@@ -14,6 +14,7 @@ from test_identity import identity as identity
 from test_profiles import _json, _mutate
 from test_profiles import profile_owner as profile_owner
 
+from bonafides.api import _validation_fields
 from bonafides.claims import (
     OWNERSHIP_VERBS,
     StructuredClaim,
@@ -24,12 +25,44 @@ from bonafides.claims import (
 )
 from bonafides.documents import prepare_synthetic, publish_document
 from bonafides.problems import Problem
+from bonafides.profile_entries import ClaimWrite
 
 
 def _claim(**fields: object) -> StructuredClaim:
     return StructuredClaim.model_validate(
         {"schema_version": 1, "verb": "led", "subject": "the billing migration", **fields}
     )
+
+
+@pytest.mark.parametrize(
+    ("payload", "loc", "code"),
+    [
+        (
+            {"text": "x", "start_date": "2022", "end_date": "2020"},
+            ["payload", "end_date"],
+            "invalid_interval",
+        ),
+        (
+            {"claim": {"schema_version": 1, "verb": "led", "subject": "secret-input "}},
+            ["payload", "claim", "subject"],
+            "invalid_claim_phrase",
+        ),
+        # The calendar's own message is not one of ours, so it stays withheld.
+        ({"text": "x", "start_date": "2021-13"}, ["payload", "start_date"], "invalid_value"),
+        ({"text": "x", "secret-input": "y"}, ["payload", "field"], "extra_forbidden"),
+    ],
+)
+def test_validation_problems_explain_known_rules_without_echoing_input(
+    payload: dict[str, object], loc: list[str], code: str
+) -> None:
+    with pytest.raises(ValidationError) as caught:
+        ClaimWrite.model_validate({"kind": "experience", "payload": payload})
+    fields = _validation_fields(caught.value.errors())
+    assert [(field["loc"], field["code"]) for field in fields] == [(loc, code)]
+    generic = fields[0]["message"] == "Check this field's value."
+    assert generic == (code == "invalid_value")
+    assert "secret-input" not in json.dumps(fields)
+    assert "month must be" not in json.dumps(fields)
 
 
 def test_ownership_vocabulary_is_ordered_strongest_first() -> None:

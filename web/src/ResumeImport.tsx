@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Api, ApiError, errorText, literalClaimPayload, MAX_IMPORT_BYTES, terminal, type ClaimKind, type ClaimPayload, type ClaimRecord, type ImportAccepted, type ImportBatch, type ImportDecision, type ImportEntry, type ImportMediaType, type ImportMergeRequest, type ImportPage, type ImportSummary, type Profile, type Workflow } from './api';
+import { dateBounds } from './dates';
 import './ResumeImport.css';
 
 export interface ResumeImportProps {
@@ -132,18 +133,6 @@ function replacement(profile: Profile, draft: ReviewDraft): ClaimRecord | undefi
 function unresolvedFields(entry: ImportEntry, draft: ReviewDraft, target: ClaimRecord): PayloadField[] {
   return fields.filter(field => ((literalClaimPayload(target)[field.key] ?? '') !== (entry.payload[field.key] ?? '') || (literalClaimPayload(target)[field.key] ?? '') !== (draft.payload[field.key] ?? ''))
     && !!(entry.payload[field.key] || draft.payload[field.key]) && !draft.choices[field.key]).map(field => field.key);
-}
-function dateBounds(value: string): [number, number] | null {
-  if (!/^\d{4}(-\d{2}(-\d{2})?)?$/.test(value)) return null;
-  const parts = value.split('-').map(Number);
-  const year = parts[0]!;
-  const month = parts[1] ?? 1;
-  const day = parts[2] ?? 1;
-  const days = [31, year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-  if (!year || month < 1 || month > 12 || day < 1 || day > days[month - 1]!) return null;
-  const lastMonth = parts.length > 1 ? month : 12;
-  const lastDay = parts.length > 2 ? day : days[lastMonth - 1]!;
-  return [year * 10000 + month * 100 + day, year * 10000 + lastMonth * 100 + lastDay];
 }
 function entryProblems(entry: ImportEntry, draft: ReviewDraft, profile: Profile): string[] {
   const problems: string[] = [];

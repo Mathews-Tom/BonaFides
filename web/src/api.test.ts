@@ -1,7 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Api, ApiError } from './api';
+import { Api, ApiError, errorText } from './api';
 afterEach(() => vi.unstubAllGlobals());
+describe('validation messages', () => {
+  it.each([
+    { loc: ['body', 'payload', 'start_date'], text: 'Start date: Why.' },
+    { loc: ['body', 'claim', 'period', 'end'], text: 'Period end: Why.' },
+    { loc: ['body', 'evidence_links', 0, 'excerpt'], text: 'Evidence links 1 excerpt: Why.' },
+    { loc: ['body', 'claim'], text: 'Why.' },
+    { loc: ['body', 'field', 'field'], text: 'Why.' },
+  ])('names $loc in words instead of request keys', ({ loc, text }) => {
+    expect(errorText(new ApiError(422, 'invalid_request', [{ loc, code: 'invalid_value', message: 'Why.' }]))).toBe(text);
+  });
+});
 describe('same-origin API transport', () => {
   it('does not turn a failed network response into successful data', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: 'version_conflict' }), { status: 412 })));

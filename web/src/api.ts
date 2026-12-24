@@ -474,6 +474,11 @@ export class Api {
   }
 }
 export const terminal = (state: WorkflowState) => ['succeeded', 'cancelled', 'permanent_failure'].includes(state);
+function fieldErrorText({ loc, message }: FieldError): string {
+  const name = loc.filter(part => !['body', 'payload', 'claim', 'field'].includes(String(part)))
+    .map(part => typeof part === 'number' ? part + 1 : part.replaceAll('_', ' ')).join(' ');
+  return name ? `${name.charAt(0).toUpperCase()}${name.slice(1)}: ${message}` : message;
+}
 export function errorText(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.code === 'workspace_reconnect_required') return 'Writes are paused. Reconnect and review the current workspace before saving. Your editor text remains here.';
@@ -482,7 +487,7 @@ export function errorText(error: unknown): string {
     if (error.status === 412) return 'A newer revision exists. Your text remains here. Load the current revision for comparison before saving again.';
     if (error.status === 401) return 'Your session is unavailable or expired. Sign in again. Unsaved text remains here for this visit.';
     if (error.detail && (error.code === 'literal_claim_not_grounded' || error.code === 'profile_claim_not_supported')) return `The operation was not completed (${error.code}). ${error.detail} Your existing work has not been replaced.`;
-    if (error.status === 422 && error.fields.length) return error.fields.map(field => `${field.loc.filter(part => part !== 'body').join('.') || 'Request'}: ${field.message}`).join(' ');
+    if (error.status === 422 && error.fields.length) return error.fields.map(fieldErrorText).join(' ');
     return `The operation was not completed (${error.code}). Your existing work has not been replaced.`;
   }
   return 'The server could not be reached. Your text remains here. Retry or copy it before leaving.';

@@ -494,6 +494,50 @@ describe('focused profile sections', () => {
     expect((saved?.[2] as { payload: { claim: { period?: unknown } } }).payload.claim.period).toEqual({ start: '2021', end: '2022' });
   });
 
+  it('keeps mistyped dates whole, explains them beside the field on save and saves the correction', async () => {
+    const user = userEvent.setup(); const api = new Api();
+    const request = vi.spyOn(api, 'request').mockImplementation(async <T,>(path: string, method = 'GET') => {
+      if (path === '/claims/vocabulary') return ownershipVocabulary as T;
+      if (path === '/claims/render') return { language: 'en', rendering: 'Server preview' } as T;
+      if (path === '/claims' && method === 'POST') return profile as T;
+      throw new ApiError(404, 'not_found');
+    });
+    const writes = () => request.mock.calls.filter(call => call[0] === '/claims');
+    render(<ProfileEntries api={api} profile={profile} disabled={false} onProfile={vi.fn()} onDirtyChange={vi.fn()} onBusyChange={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'Work experience' }));
+    await user.click(screen.getByRole('button', { name: 'Add work experience entry' }));
+    await screen.findByLabelText('Ownership verb');
+    await user.type(screen.getByLabelText('Subject'), 'the billing service ');
+    await user.click(screen.getByRole('button', { name: 'Add evidence link' }));
+    await user.selectOptions(screen.getByLabelText('Evidence revision 1'), 'source-revision');
+    await user.type(screen.getByLabelText('Source excerpt 1'), 'Server preview');
+    const periodStart = screen.getByLabelText('Period start (optional)'); const periodEnd = screen.getByLabelText('Period end (optional)');
+    const start = screen.getByLabelText('Start date'); const end = screen.getByLabelText('End date');
+    const save = screen.getByRole('button', { name: 'Save entry revision' });
+    await user.type(periodStart, '2021');
+    const previews = request.mock.calls.filter(call => call[0] === '/claims/render').length;
+    await user.type(periodEnd, 'June 2022'); await user.type(start, 'September 2021');
+    expect(periodEnd).toHaveValue('June 2022'); expect(start).toHaveValue('September 2021');
+    expect(request.mock.calls.filter(call => call[0] === '/claims/render')).toHaveLength(previews);
+    expect(periodEnd).toBeValid();
+    await user.click(save);
+    expect(writes()).toHaveLength(0);
+    expect(periodEnd).toHaveFocus();
+    expect(periodEnd).toBeInvalid();
+    expect(periodEnd).toHaveAccessibleDescription('Use a real calendar date in YYYY or YYYY-MM format, for example 2021-03.');
+    expect(start).toHaveAccessibleDescription('Use a real calendar date in YYYY, YYYY-MM or YYYY-MM-DD format, for example 2021-03.');
+    expect(end).toBeValid();
+    await user.clear(periodEnd); await user.type(periodEnd, '2020');
+    expect(periodEnd).toBeValid(); expect(start).toBeInvalid();
+    await user.clear(start); await user.type(start, '2021-09-15');
+    await user.click(save);
+    expect(periodEnd).toHaveAccessibleDescription('The end cannot be before the start.');
+    expect(writes()).toHaveLength(0);
+    await user.clear(periodEnd); await user.type(periodEnd, '2021-06');
+    await user.click(save);
+    expect(writes()[0]?.[2]).toMatchObject({ payload: { start_date: '2021-09-15', claim: { subject: 'the billing service', period: { start: '2021', end: '2021-06' } } } });
+  });
+
   it('flags a free-text experience entry as needing attention and offers structured fields to replace it', async () => {
     const user = userEvent.setup(); const api = new Api();
     vi.spyOn(api, 'request').mockImplementation(async <T,>(path: string) => {

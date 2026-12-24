@@ -84,6 +84,8 @@ All notable changes to BonaFides are recorded here. The format follows [Keep a C
 
 ### Fixed
 
+- Profile entry dates keep everything you type instead of cutting it off, so "June 2022" no longer becomes "June 20". Saving with an unreadable or reversed date explains the problem beside the field and moves you there, and a half-typed period no longer raises an error.
+- Validation messages name fields in words, such as "Start date" instead of `payload.start_date`, and explain known rules such as a metric change that contradicts the ownership verb. A space typed after the subject, scope or measure is no longer an error.
 - The runtime image requires `krb5-libs` 1.22.3-r0 or newer, replacing the vulnerable transitive version while preserving the pinned base image and vulnerability gates.
 - Installed-lifecycle proof validates every expected migration version and source checksum instead of assuming a one-row ledger; fresh install, stopped reinstall and image swap remain checked against the complete migration history.
 - Native full CI allows 90 minutes for the complete backend suite, scans and runtime proofs. The arm64 job had reached 57 of its former 60 minutes (raised from 45 earlier because the final core-loop check was being cancelled). No check is skipped or downgraded.
