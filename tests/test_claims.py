@@ -47,6 +47,18 @@ def _claim(**fields: object) -> StructuredClaim:
             ["payload", "claim", "subject"],
             "invalid_claim_phrase",
         ),
+        (
+            {
+                "claim": {
+                    "schema_version": 1,
+                    "verb": "led",
+                    "subject": "x",
+                    "metric": {"value": "secret-input", "unit": "percent"},
+                }
+            },
+            ["payload", "claim", "metric", "value"],
+            "invalid_value",
+        ),
         # The calendar's own message is not one of ours, so it stays withheld.
         ({"text": "x", "start_date": "2021-13"}, ["payload", "start_date"], "invalid_value"),
         ({"text": "x", "secret-input": "y"}, ["payload", "field"], "extra_forbidden"),
